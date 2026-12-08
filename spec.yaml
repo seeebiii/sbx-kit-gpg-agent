@@ -1,0 +1,124 @@
+# syntax=docker/sandbox-kit:3
+# yaml-language-server: $schema=https://raw.githubusercontent.com/docker/sandbox-kit-spec/main/schema/kit.schema.json
+schemaVersion: "3"
+kind: mixin
+displayName: GPG signing via the host's gpg-agent
+description: >-
+  Signs git commits with the gpg-agent on the host. The private key and the
+  passphrase prompt stay on the host; the sandbox only gets a relay to the
+  agent's restricted extra socket.
+version: "0.3.0"
+
+args:
+  hostPort:
+    default: "9876"
+    pattern: '^[0-9]{4,5}$'
+    description: Host loopback port where socat serves the gpg-agent extra socket over TLS
+
+capabilities:
+  # host-port@1 would keep other sandboxes off the port, but sbx 0.55 rejects it; mutual TLS keeps them off the agent.
+  - type: com.docker.sandbox/network-policy@2
+    config:
+      runtime:
+        allow:
+          - host.docker.internal:${{ kit.args.hostPort }}
+
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      files:
+        - path: /usr/local/share/sbx-gpg-agent/relay.py
+          mode: "0755"
+          description: Unix socket to TLS relay for the gpg-agent protocol
+          content: |
+            import asyncio
+            import os
+            import ssl
+            import sys
+
+            SOCKET = sys.argv[1]
+            HOST = sys.argv[2]
+            PORT = int(sys.argv[3])
+            TLS = sys.argv[4]
+
+
+            # Loaded per connection, so certificates the host script renews work without a restart.
+            def tls_context():
+                context = ssl.create_default_context(cafile=f'{TLS}/server.crt')
+                # The pinned self-signed certificate replaces the name check.
+                context.check_hostname = False
+                context.load_cert_chain(f'{TLS}/client.crt', f'{TLS}/client.key')
+                return context
+
+
+            async def pipe(reader, writer):
+                try:
+                    while data := await reader.read(65536):
+                        writer.write(data)
+                        await writer.drain()
+                finally:
+                    writer.close()
+
+
+            async def handle(client_reader, client_writer):
+                try:
+                    host_reader, host_writer = await asyncio.open_connection(HOST, PORT, ssl=tls_context())
+                except (OSError, ssl.SSLError) as error:
+                    print(f'relay: host agent unreachable at {HOST}:{PORT}: {error}', file=sys.stderr)
+                    client_writer.close()
+                    return
+                await asyncio.gather(
+                    pipe(client_reader, host_writer), pipe(host_reader, client_writer), return_exceptions=True
+                )
+
+
+            async def main():
+                if os.path.exists(SOCKET):
+                    os.unlink(SOCKET)
+                server = await asyncio.start_unix_server(handle, SOCKET)
+                os.chmod(SOCKET, 0o600)
+                async with server:
+                    await server.serve_forever()
+
+
+            asyncio.run(main())
+      startup:
+        - command: [sh, -c, "install -d -o 1000 -g 1000 -m 700 /run/user/1000 /run/user/1000/gnupg"]
+          user: "0"
+          description: Create the GnuPG runtime directory
+        # Repository settings override these global ones; they matter when the host sets the key only in ~/.gitconfig,
+        # which the sandbox cannot see.
+        - command: |
+            set -eu
+            install -d -m 700 "$HOME/.gnupg"
+            touch "$HOME/.gnupg/gpg.conf"
+            grep -qx no-autostart "$HOME/.gnupg/gpg.conf" || echo no-autostart >> "$HOME/.gnupg/gpg.conf"
+            key=/mnt/sbx/gpg-agent/pubkey.asc
+            if [ -s "$key" ]; then
+              gpg --batch --quiet --import "$key"
+              gpg --with-colons --import-options show-only --import "$key" 2>/dev/null \
+                | awk -F: '/^fpr/ { print $10 ":6:"; exit }' | gpg --batch --quiet --import-ownertrust
+            else
+              echo "gpg-agent kit: $key is missing; signing needs host/start-relay.sh in lifecycle.initialize" >&2
+            fi
+            if [ -s /mnt/sbx/gpg-agent/signingkey ]; then
+              git config --global user.signingkey "$(cat /mnt/sbx/gpg-agent/signingkey)"
+              git config --global commit.gpgsign true
+              git config --global tag.gpgsign true
+            fi
+          description: Stop local agents from starting, import the signing public key and turn on signing
+        - command: [sh, -c, 'exec python3 /usr/local/share/sbx-gpg-agent/relay.py "$(gpgconf --list-dirs agent-socket)" host.docker.internal ${{ kit.args.hostPort }} /mnt/sbx/gpg-agent']
+          background: true
+          description: Relay the gpg-agent socket to the host over TLS
+
+  - type: com.docker.sandbox/agent-context@2
+    optional: true
+    config:
+      content: |
+        ## GPG commit signing
+
+        Commits are signed by the gpg-agent on the user's host through a relay;
+        the private key is not in this sandbox, and the sandbox must not start
+        its own gpg-agent (`no-autostart` is set). If signing fails, either the
+        relay on the host is down or nobody answered the passphrase prompt on
+        the host. Neither can be fixed inside the sandbox: tell the user to run
+        `sbx env run` again, and never commit unsigned as a workaround.

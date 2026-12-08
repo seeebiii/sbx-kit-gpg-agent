@@ -1,0 +1,20 @@
+# The signing key is in ~/.gnupg, and the repository names it in git config user.signingkey.
+schemaVersion: "1"
+agent: claude
+workspace: ./
+args:
+  gpg_port:
+    default: "9876"
+    description: Host port of the gpg-agent relay; one per GnuPG home
+kits:
+  - source: ../sbx-kit-gpg-agent # or git+https://github.com/seeebiii/sbx-kit-gpg-agent?ref=v0.3.0
+    args:
+      hostPort: "${{ env.args.gpg_port }}"
+additionalWorkspaces:
+  - path: "${{ env.fileDir }}/.sbx/gpg-agent"
+    target: /mnt/sbx/gpg-agent
+    readOnly: true
+lifecycle:
+  initialize:
+    - name: Relay the gpg-agent to the sandbox over TLS
+      command: sh ../sbx-kit-gpg-agent/host/start-relay.sh ${{ env.args.gpg_port }}

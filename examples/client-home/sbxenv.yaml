@@ -1,0 +1,25 @@
+# One GnuPG home per client, so the sandbox can sign only with that client's key.
+# The script creates the home and links the key's private key file from ~/.gnupg: nothing is exported,
+# ~/.gnupg stays as it is, and the home has no encryption key, so the sandbox cannot decrypt.
+schemaVersion: "1"
+agent: claude
+workspace: ./
+args:
+  gpg_home:
+    default: .gnupg-example
+    description: GnuPG home for this client, relative to $HOME
+  gpg_port:
+    default: "9877"
+    description: Host port of the gpg-agent relay; one per GnuPG home
+kits:
+  - source: ../sbx-kit-gpg-agent # or git+https://github.com/seeebiii/sbx-kit-gpg-agent?ref=v0.3.0
+    args:
+      hostPort: "${{ env.args.gpg_port }}"
+additionalWorkspaces:
+  - path: "${{ env.fileDir }}/.sbx/gpg-agent"
+    target: /mnt/sbx/gpg-agent
+    readOnly: true
+lifecycle:
+  initialize:
+    - name: Relay the client's gpg-agent to the sandbox over TLS
+      command: sh ../sbx-kit-gpg-agent/host/start-relay.sh ${{ env.args.gpg_port }} --home ${{ env.args.gpg_home }}

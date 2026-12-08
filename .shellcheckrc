@@ -1,0 +1,2 @@
+# The tests call functions through check() and pass single-quoted scripts to containers.
+disable=SC2016,SC2317,SC2329

@@ -127,7 +127,7 @@ kit, pinned to a release:
 
 ```yaml
 kits:
-  - source: git+https://github.com/seeebiii/sbx-kit-gpg-agent?ref=v0.3.0
+  - source: git+https://github.com/seeebiii/sbx-kit-gpg-agent?ref=v1.0.0
 ```
 
 The helper script still has to be on your disk. Keep a clone of the same release, or copy `host/start-relay.sh` into

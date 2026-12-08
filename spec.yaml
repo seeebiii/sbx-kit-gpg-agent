@@ -7,7 +7,7 @@ description: >-
   Signs git commits with the gpg-agent on the host. The private key and the
   passphrase prompt stay on the host; the sandbox only gets a relay to the
   agent's restricted extra socket.
-version: "0.3.0"
+version: "1.0.0"
 
 args:
   hostPort:

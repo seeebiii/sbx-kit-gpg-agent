@@ -7,7 +7,7 @@ args:
     default: "9876"
     description: Host port of the gpg-agent relay; one per GnuPG home
 kits:
-  - source: ../sbx-kit-gpg-agent # or git+https://github.com/seeebiii/sbx-kit-gpg-agent?ref=v0.3.0
+  - source: ../sbx-kit-gpg-agent # or git+https://github.com/seeebiii/sbx-kit-gpg-agent?ref=v1.0.0
     args:
       hostPort: "${{ env.args.gpg_port }}"
 additionalWorkspaces:
